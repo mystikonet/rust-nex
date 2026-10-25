@@ -1,0 +1,52 @@
+stages:
+  - build
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  GIT_SUBMODULE_STRATEGY: "recursive"
+  CI_REGISTRY_IMAGE: "pkg.mystiko.ink/mystiko/rust-nex"
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+
+build-editions:
+  stage: build
+  tags:
+    - debian
+  name: "$EDITION"
+  parallel:
+    matrix:
+      - EDITION: "sonic-transformed"
+      - EDITION: "mario-tennis"
+      #- EDITION: "wii-sports-club"
+      #  DB_SECRET: "DATABASE_SMM"
+      #- EDITION: "puyopuyo"
+      #  DB_SECRET: "DATABASE_SMM"
+      - EDITION: "minecraft-wiiu"
+      - EDITION: "splatoon1-testfire"
+      - EDITION: "fast-racing-neo"
+      - EDITION: "wii-u-chat"
+      - EDITION: "splatoon1"
+      - EDITION: "splatoon2"
+      #- EDITION: "friends"
+      #  DB_SECRET: "DATABASE_FRIENDS"
+      #- EDITION: "super-mario-maker"
+      #  DB_SECRET: "DATABASE_SMM"
+      - EDITION: "terraria"
+  cache:
+    key:
+      files:
+        - Cargo.lock
+      prefix: cargo-$EDITION
+    paths:
+      - .cargo/registry/
+      - .cargo/git/
+      - target/
+  script:
+    - docker login -u "$PACKAGE_USER" -p "$PACKAGE_PWD" pkg.mystiko.ink
+    - SHORT_SHA="${CI_COMMIT_SHA:0:6}"
+    - export CI_COMMIT_SHORT_SHA="$SHORT_SHA"
+    - if [ -n "$DB_SECRET" ]; then export DATABASE_URL="${!DB_SECRET}"; else export DATABASE_URL=""; fi
+    - ./.forgejo/workflows/build.sh "$EDITION"
