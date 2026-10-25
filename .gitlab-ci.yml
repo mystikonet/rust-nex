@@ -13,6 +13,8 @@ workflow:
 
 build-editions:
   stage: build
+  tags:
+    - debian
   parallel:
     matrix:
       - EDITION: "sonic-transformed"
