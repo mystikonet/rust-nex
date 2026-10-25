@@ -15,7 +15,6 @@ build-editions:
   stage: build
   tags:
     - debian
-  name: "$EDITION"
   parallel:
     matrix:
       - EDITION: "sonic-transformed"
