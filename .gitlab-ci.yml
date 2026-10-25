@@ -44,7 +44,7 @@ build-editions:
       - .cargo/git/
       - target/
   script:
-    - docker login -u "$PACKAGE_USER" -p "$PACKAGE_PWD" pkg.mystiko.ink
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" pkg.mystiko.ink
     - SHORT_SHA="${CI_COMMIT_SHA:0:6}"
     - export CI_COMMIT_SHORT_SHA="$SHORT_SHA"
     - if [ -n "$DB_SECRET" ]; then export DATABASE_URL="${!DB_SECRET}"; else export DATABASE_URL=""; fi
