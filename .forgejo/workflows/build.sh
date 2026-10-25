@@ -3,15 +3,15 @@ set -e
 
 export EDITION=$1
 source /etc/environment 2>/dev/null || true
-: "${RNEX_CONTAINER_PLATFORM:=docker}"
+
 source ./buildscripts/common.sh
 
-export SHORT_SHA=${GITHUB_SHA::6}
-export CI_COMMIT_SHORT_SHA=${CI_COMMIT_SHORT_SHA:-$SHORT_SHA}
+COMMIT_SHA="$CI_COMMIT_SHA}"
+export SHORT_SHA="${COMMIT_SHA:0:6}"
+export CI_COMMIT_SHORT_SHA="${CI_COMMIT_SHORT_SHA:-$SHORT_SHA}"
 
 echo "building $EDITION"
 export TARGET_DIR="target/release"
-
 ./build-edition.sh
 
 mkdir -p dist/
@@ -33,10 +33,9 @@ else
 fi
 
 for TARGET in "${TARGETS[@]}"; do
-    $RNEX_CONTAINER_PLATFORM build \
+    docker build \
         -f "$DOCKERFILE" \
         --target="$TARGET" \
         -t "$CI_REGISTRY_IMAGE/$EDITION/$TARGET:$CI_COMMIT_SHORT_SHA" .
-    
-    $RNEX_CONTAINER_PLATFORM push "$CI_REGISTRY_IMAGE/$EDITION/$TARGET:$CI_COMMIT_SHORT_SHA"
+    docker push "$CI_REGISTRY_IMAGE/$EDITION/$TARGET:$CI_COMMIT_SHORT_SHA"
 done
