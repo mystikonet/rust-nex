@@ -23,7 +23,4 @@ The underlying protocol varies per game and platform. Originally, the purpose of
 
 ###### Excerpt sourced from [Kinnay's Nintendo Clients.](https://github.com/kinnay/NintendoClientsWiki/blob/master/NEX-Overview-(Game-Servers).md) Mystiko does not host it's own NEX documentation, instead contributing to third parties already existing documentation.
 
-## Attribution
-Rust-Nex is the only service offered by Mystiko that is AGPL. RNEX is free for all to use!
-
 ### Thank you to all contributors and all testers! Your help is appreciated :3
