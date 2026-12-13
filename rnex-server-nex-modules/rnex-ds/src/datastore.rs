@@ -800,6 +800,57 @@ impl DatastoreUser {
             ErrorCode::DataStore_NotFound
         });
     }
+    #[cfg(feature = "splatoon2")]
+    async fn store_splatoon2_result(
+        &self,
+        table: &str,
+        battle_type: Option<&str>,
+        method_id: i16,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
+    ) -> Result<(), ErrorCode> {
+        let pid = self.base.pid as i64;
+        let result = match table {
+            "battle_results" => {
+                sqlx::query("INSERT INTO splatoon2.battle_results (player_pid, battle_type, method_id, payload) VALUES ($1, $2, $3, $4)")
+                    .bind(pid)
+                    .bind(battle_type.unwrap_or_default())
+                    .bind(method_id)
+                    .bind(payload.0)
+                    .execute(&self.dm.db_pool)
+                    .await
+            }
+            "festival_results" => {
+                sqlx::query("INSERT INTO splatoon2.festival_results (player_pid, method_id, payload) VALUES ($1, $2, $3)")
+                    .bind(pid)
+                    .bind(method_id)
+                    .bind(payload.0)
+                    .execute(&self.dm.db_pool)
+                    .await
+            }
+            "coop_results" => {
+                sqlx::query("INSERT INTO splatoon2.coop_results (player_pid, method_id, payload) VALUES ($1, $2, $3)")
+                    .bind(pid)
+                    .bind(method_id)
+                    .bind(payload.0)
+                    .execute(&self.dm.db_pool)
+                    .await
+            }
+            "time_attack_results" => {
+                sqlx::query("INSERT INTO splatoon2.time_attack_results (player_pid, method_id, payload) VALUES ($1, $2, $3)")
+                    .bind(pid)
+                    .bind(method_id)
+                    .bind(payload.0)
+                    .execute(&self.dm.db_pool)
+                    .await
+            }
+            _ => return Err(ErrorCode::Core_InvalidArgument),
+        };
+        result.map_err(|err| {
+            error!(method_id, error = %err, "failed to store result");
+            ErrorCode::Core_Exception
+        })?;
+        Ok(())
+    }
 }
 impl DataStore for DatastoreUser {
     #[cfg(feature = "splatoon2")]
@@ -904,105 +955,140 @@ impl DataStore for DatastoreUser {
     #[cfg(feature = "splatoon2")]
     async fn upload_regular_match_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("regular"), 51, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_gachi_match_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("gachi"), 52, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_league_match_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("league"), 53, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_fes_match_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("festival_results", None, 54, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_time_attack(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("time_attack_results", None, 57, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_fes_match_result_v2(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("festival_results", None, 59, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_x_match_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("x"), 60, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_regular_match_result_v2(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("regular"), 61, payload).await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_gachi_match_result_v2(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("gachi"), 62, payload).await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_league_match_result_v2(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("league"), 63, payload).await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_fes_match_result_v3(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("festival_results", None, 64, payload).await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_x_match_result_v2(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("battle_results", Some("x"), 65, payload).await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn prepare_post_play_log(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<ReqPostInfo, ErrorCode> {
-        Err(ErrorCode::Core_Exception)
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO splatoon2.play_logs (player_pid, prepare_payload) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(self.base.pid as i64)
+        .bind(payload.0)
+        .fetch_one(&self.dm.db_pool)
+        .await
+        .map_err(|err| {
+            error!(error = %err, "failed to create play log");
+            ErrorCode::Core_Exception
+        })?;
+        let key = format!("splatoon2/play-logs/{id}.bin");
+        sqlx::query("UPDATE splatoon2.play_logs SET object_key = $1 WHERE id = $2")
+            .bind(&key)
+            .bind(id)
+            .execute(&self.dm.db_pool)
+            .await
+            .map_err(|err| {
+                error!(error = %err, "failed to set play log object key");
+                ErrorCode::Core_Exception
+            })?;
+        let (url, fields) = self.dm.s3_presigner.generate_presigned_post(&key).await;
+        Ok(ReqPostInfo {
+            dataid: id,
+            url,
+            request_headers: vec![],
+            form_fields: fields.into_iter().map(|(key, value)| KeyValue { key, value }).collect(),
+            root_ca_cert: vec![],
+        })
     }
 
     #[cfg(feature = "splatoon2")]
@@ -1016,18 +1102,21 @@ impl DataStore for DatastoreUser {
     #[cfg(feature = "splatoon2")]
     async fn upload_fes_match_result_v4(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("festival_results", None, 68, payload)
+            .await
     }
 
     #[cfg(feature = "splatoon2")]
     async fn upload_coop_result(
         &self,
-        _payload: rnex_ds_protos::datastore::Splatoon2Payload,
+        payload: rnex_ds_protos::datastore::Splatoon2Payload,
     ) -> Result<(), ErrorCode> {
-        Ok(())
+        self.store_splatoon2_result("coop_results", None, 69, payload)
+            .await
     }
+
     async fn get_meta(&self, metaparam: GetMetaParam) -> Result<GetMetaInfo, ErrorCode> {
         let mut meta_info = if metaparam.dataid != 0 {
             self.get_object_info_by_data_id(metaparam.dataid, metaparam.access_password)

@@ -40,6 +40,9 @@ impl RnexManager for DatastoreManager {
 pub enum ModuleInitError {
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
+    #[cfg(feature = "splatoon2")]
+    #[error(transparent)]
+    Migration(#[from] sqlx::migrate::MigrateError),
     #[error(transparent)]
     Env(#[from] EnvVarError),
 }
@@ -51,8 +54,11 @@ impl RnexModule for DatastoreModule {
     async fn create_manager(
         _mod_holder: &rnex_server::ModuleHolder,
     ) -> Result<Self::Manager, Self::InitError> {
+        let db_pool = PgPool::connect(&env_var("RNEX_DATASTORE_DATABASE")?).await?;
+        #[cfg(feature = "splatoon2")]
+        sqlx::migrate!("./migrations").run(&db_pool).await?;
         Ok(DatastoreManager {
-            db_pool: PgPool::connect(&env_var("RNEX_DATASTORE_DATABASE")?).await?,
+            db_pool,
             s3_presigner: S3Presigner::new(
                 env_var("RNEX_DATASTORE_S3_ENDPOINT")?
                     .trim_end_matches('/')
