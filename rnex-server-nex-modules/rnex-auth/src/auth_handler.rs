@@ -386,6 +386,7 @@ impl Auth for AuthHandler {
                 destination_pid: PID,
             ) -> Result<(QResult, Vec<u8>, String), ErrorCode> {
                 let Some((pid, _)) = self.remembered_login_data(source_pid).await else {
+                    error!("remembered login data error");
                     return Err(ErrorCode::Core_Exception);
                 };
 
@@ -455,6 +456,7 @@ impl Auth for AuthHandler {
                 destination_pid: PID,
             ) -> Result<(QResult, Vec<u8>), ErrorCode> {
                 let Some((pid, passwd)) = self.remembered_login_data(source_pid).await else {
+                    error!("remembered login data error");
                     return Err(ErrorCode::Core_Exception);
                 };
 
@@ -474,10 +476,12 @@ impl Auth for AuthHandler {
     }
 
     async fn get_pid(&self, _username: String) -> Result<u32, ErrorCode> {
+        error!("get pid err");
         Err(ErrorCode::Core_Exception)
     }
 
     async fn get_name(&self, _pid: PID) -> Result<String, ErrorCode> {
+        error!("get name err");
         Err(ErrorCode::Core_Exception)
     }
 }
