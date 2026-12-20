@@ -197,10 +197,10 @@ impl AuthHandler {
             .map(Account::get_login_data)
     }
 
-    pub async fn generate_ticket_from_name(
+    async fn generate_ticket_from_name(
         &self,
         name: &str,
-    ) -> Result<(PID, Box<[u8]>), ErrorCode> {
+    ) -> Result<(PID, Box<[u8]>, Option<Account>), ErrorCode> {
         #[cfg(feature = "guest_login")]
         {
             if name == GUEST_ACCOUNT.username {
@@ -211,6 +211,7 @@ impl AuthHandler {
                 return Ok((
                     source_login_data.0,
                     generate_ticket(source_login_data, destination_login_data),
+                    None,
                 ));
             }
         }
@@ -236,6 +237,7 @@ impl AuthHandler {
         Ok((
             source_login_data.0,
             generate_ticket(source_login_data, destination_login_data),
+            Some(account),
         ))
     }
 
@@ -297,7 +299,7 @@ impl Auth for AuthHandler {
             return Err(ErrorCode::RendezVous_GameServerMaintenance);
         }
 
-        let (pid, ticket) = self.generate_ticket_from_name(&name).await?;
+        let (pid, ticket, account) = self.generate_ticket_from_name(&name).await?;
 
         let result = QResult::success(ErrorCode::Core_Unknown);
 
@@ -324,6 +326,7 @@ impl Auth for AuthHandler {
             self.am.build_name.to_string(),
         );
 
+        *self.authenticated_account.write().await = account;
         Ok(ret)
     }
     cfg_if! {
