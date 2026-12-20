@@ -33,7 +33,7 @@ use std::{
     sync::LazyLock,
 };
 use tokio::sync::RwLock;
-use tracing::{info, warn};
+use tracing::{info, warn, error};
 
 use crate::{AuthManager, is_maintenance};
 
