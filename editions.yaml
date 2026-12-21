@@ -127,6 +127,7 @@ friends:
 super-mario-maker:
   include-in-checkall: false
   features:
+    - smm
     - prudpv1
     - v3-8-15
     - datastore

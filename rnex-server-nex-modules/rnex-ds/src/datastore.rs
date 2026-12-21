@@ -1,6 +1,8 @@
 use crate::DatastoreManager;
 use chrono::Utc;
-use futures::{TryStreamExt, future::join_all};
+use futures::TryStreamExt;
+#[cfg(not(all(feature = "smm", not(feature = "splatoon2"))))]
+use futures::future::join_all;
 use rnex_base::user::BaseUser;
 use rnex_ds_protos::{
     LocalDatastoreProtocol,
@@ -19,9 +21,16 @@ use rnex_ds_protos::{
 use rnex_rmc::{qbuffer::QBuffer, qresult::QResult, response::ErrorCode, rmc_struct};
 use rnex_server::PassthroughInitModule;
 use rnex_util::{PID, date_time::DateTime};
+#[cfg(not(any(feature = "splatoon2", feature = "smm")))]
 use sqlx::query;
+#[cfg(not(all(feature = "smm", not(feature = "splatoon2"))))]
 use std::convert;
 use tracing::{error, info, instrument, warn};
+
+#[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+mod smm;
+#[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+use smm::{CourseList, UploadKind, course_page_size, filter_course_meta, recommended_courses};
 
 #[cfg(feature = "splatoon2")]
 #[derive(Debug, Clone)]
@@ -195,7 +204,7 @@ impl DatastoreUser {
         self.check_object_availability(data_id, password).await?;
 
         let row = sqlx::query!(
-                r#"SELECT data_id, owner, size, name, data_type, meta_binary,
+                r#"SELECT data_id, owner, size, name AS "name?", data_type, meta_binary,
                           permission, permission_recipients, delete_permission, delete_permission_recipients,
                           period, refer_data_id, flag, tags, creation_date, update_date
                    FROM datastore.objects WHERE data_id = $1"#,
@@ -214,7 +223,7 @@ impl DatastoreUser {
             row.data_id,
             row.owner.unwrap_or(0),
             row.size.unwrap_or(0),
-            row.name,
+            row.name.unwrap_or_default(),
             row.data_type.unwrap_or(0) as i16,
             row.meta_binary.unwrap_or_default(),
             row.permission.unwrap_or(0) as i16,
@@ -246,7 +255,7 @@ impl DatastoreUser {
         password: i64,
     ) -> Result<GetMetaInfo, ErrorCode> {
         let row = sqlx::query!(
-                r#"SELECT data_id, owner, size, name, data_type, meta_binary,
+                r#"SELECT data_id, owner, size, name AS "name?", data_type, meta_binary,
                           permission, permission_recipients, delete_permission, delete_permission_recipients,
                           period, refer_data_id, flag, tags, creation_date, update_date,
                           access_password, under_review
@@ -277,7 +286,7 @@ impl DatastoreUser {
             row.data_id,
             row.owner.unwrap_or(0),
             row.size.unwrap_or(0),
-            row.name,
+            row.name.unwrap_or_default(),
             row.data_type.unwrap_or(0) as i16,
             row.meta_binary.unwrap_or_default(),
             row.permission.unwrap_or(0) as i16,
@@ -428,20 +437,17 @@ impl DatastoreUser {
     ) -> Vec<DataStoreCustomRankingResult> {
         let mut results = Vec::with_capacity(data_ids.len());
 
-        let rows = sqlx::query!(
-            r#"
-                SELECT
-                    rankings.data_id,
-                    rankings.value
-                FROM datastore.object_custom_rankings rankings
-                JOIN UNNEST($1::bigint[]) WITH ORDINALITY AS rows(data_id, ord)
-                    ON rankings.data_id = rows.data_id
-                    AND rankings.application_id = $2
-                ORDER BY rows.ord
-                "#,
-            &data_ids.iter().map(|&id| id).collect::<Vec<i64>>(),
-            application_id as i32
+        let rows = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT requested.data_id, COALESCE(rankings.value, 0)::bigint
+             FROM UNNEST($1::bigint[]) WITH ORDINALITY AS requested(data_id, ord)
+             LEFT JOIN datastore.object_custom_rankings rankings
+                 ON rankings.data_id = requested.data_id AND rankings.application_id = $2
+             WHERE $3 OR rankings.data_id IS NOT NULL
+             ORDER BY requested.ord",
         )
+        .bind(&data_ids)
+        .bind(i64::from(application_id))
+        .bind(cfg!(feature = "smm"))
         .fetch_all(&self.dm.db_pool)
         .await;
 
@@ -453,14 +459,18 @@ impl DatastoreUser {
             }
         };
 
-        for row in rows {
-            let data_id = row.data_id;
-            let score = row.value.unwrap_or(0) as u32;
-
+        for (data_id, score) in rows {
             if let Ok(meta) = self.get_object_info_by_data_id(data_id, 0).await {
+                if cfg!(feature = "smm")
+                    && self
+                        .verify_object_permission(meta.owner, &meta.permission)
+                        .is_err()
+                {
+                    continue;
+                }
                 results.push(DataStoreCustomRankingResult {
                     order: 0,
-                    score,
+                    score: score as u32,
                     meta_info: meta,
                 });
             } else {
@@ -662,6 +672,7 @@ impl DatastoreUser {
         .collect()
     }
 
+    #[cfg(not(all(feature = "smm", not(feature = "splatoon2"))))]
     #[instrument]
     // couldn't find a better way to do this im going crazyy
     async fn rate_object(
@@ -1219,6 +1230,17 @@ impl DataStore for DatastoreUser {
         })
     }
 
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn complete_post_object(
+        &self,
+        completeparam: CompletePostParam,
+    ) -> Result<(), ErrorCode> {
+        self.smm_complete_upload(completeparam, UploadKind::Course)
+            .await
+            .map(|_| ())
+    }
+
+    #[cfg(not(all(feature = "smm", not(feature = "splatoon2"))))]
     async fn complete_post_object(
         &self,
         completeparam: CompletePostParam,
@@ -1308,6 +1330,13 @@ impl DataStore for DatastoreUser {
     #[cfg(not(feature = "splatoon2"))]
     async fn get_application_config(&self, appid: u32) -> Result<Vec<i32>, ErrorCode> {
         const MAX_COURSE_UPLOADS: i32 = 100;
+        let medal_upload_limit = |original| {
+            if cfg!(feature = "smm") {
+                MAX_COURSE_UPLOADS
+            } else {
+                original
+            }
+        };
 
         let config = match appid {
             0 => vec![
@@ -1322,15 +1351,15 @@ impl DataStore for DatastoreUser {
                 0x0000_0bb8,
                 0x0000_1388,
                 MAX_COURSE_UPLOADS,
-                0x0000_0014,
-                0x0000_001e,
-                0x0000_0028,
-                0x0000_0032,
-                0x0000_003c,
-                0x0000_0046,
-                0x0000_0050,
-                0x0000_005a,
-                0x0000_0064,
+                medal_upload_limit(0x0000_0014),
+                medal_upload_limit(0x0000_001e),
+                medal_upload_limit(0x0000_0028),
+                medal_upload_limit(0x0000_0032),
+                medal_upload_limit(0x0000_003c),
+                medal_upload_limit(0x0000_0046),
+                medal_upload_limit(0x0000_0050),
+                medal_upload_limit(0x0000_005a),
+                medal_upload_limit(0x0000_0064),
                 0x0000_0023,
                 0x0000_004b,
                 0x0000_0023,
@@ -1341,7 +1370,7 @@ impl DataStore for DatastoreUser {
                 0x0000_0003,
                 0x0000_0064,
                 0x0000_0006,
-                0x0000_0001,
+                if cfg!(feature = "smm") { 0 } else { 1 }, // bookmark server enabled y/n
                 0x0000_0060,
                 0x0000_0005,
                 0x0000_0060,
@@ -1682,7 +1711,16 @@ impl DataStore for DatastoreUser {
         })
     }
 
-    #[cfg(not(feature = "splatoon2"))]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn complete_attach_file(
+        &self,
+        complete_attach_param: CompletePostParam,
+    ) -> Result<String, ErrorCode> {
+        self.smm_complete_upload(complete_attach_param, UploadKind::Attachment)
+            .await
+    }
+
+    #[cfg(not(any(feature = "splatoon2", feature = "smm")))]
     async fn complete_attach_file(
         &self,
         complete_attach_param: CompletePostParam,
@@ -1699,6 +1737,7 @@ impl DataStore for DatastoreUser {
         Ok(download_url)
     }
 
+    #[cfg(not(all(feature = "smm", not(feature = "splatoon2"))))]
     async fn rate_objects(
         &self,
         targets: Vec<DataStoreRatingTarget>,
@@ -1815,7 +1854,165 @@ impl DataStore for DatastoreUser {
         Ok(())
     }
 
-    #[cfg(not(feature = "splatoon2"))]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn rate_objects(
+        &self,
+        targets: Vec<DataStoreRatingTarget>,
+        params: Vec<DataStoreRateObjectParam>,
+        _transactional: bool,
+        fetch_ratings: bool,
+    ) -> Result<(Vec<RatingInfo>, Vec<QResult>), ErrorCode> {
+        if targets.len() != params.len() {
+            return Err(ErrorCode::DataStore_OperationNotAllowed);
+        }
+        let mut ratings = Vec::new();
+        for (target, param) in targets.into_iter().zip(params) {
+            let meta = self
+                .get_object_info_by_data_id(target.dataid, param.access_password)
+                .await?;
+            self.verify_object_permission(meta.owner, &meta.permission)?;
+            let rating = self
+                .smm_rate_object(target.dataid, target.slot, param.rating_value)
+                .await?;
+            if fetch_ratings {
+                ratings.push(rating);
+            }
+        }
+        Ok((ratings, Vec::new()))
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn get_custom_ranking(
+        &self,
+        param: DataStoreGetCustomRankingParam,
+    ) -> Result<(Vec<DataStoreCustomRankingResult>, Vec<QResult>), ErrorCode> {
+        self.smm_custom_ranking(param).await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn recommended_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode> {
+        self.smm_course_list(recommended_courses(&extra_data), 0, param.result_range.size)
+            .await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn latest_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        _extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode> {
+        self.smm_course_list(
+            CourseList::Newest,
+            param.result_range.offset,
+            course_page_size(param.result_range.size),
+        )
+        .await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn best_score_rate_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        _extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode> {
+        self.smm_course_list(
+            CourseList::Ranked(0),
+            param.result_range.offset,
+            course_page_size(param.result_range.size),
+        )
+        .await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn score_range_cascaded_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode> {
+        let limit = course_page_size(param.result_range.size);
+        if let [app, min, max, ..] = extra_data.as_slice()
+            && let (Ok(app), Ok(min), Ok(max)) = (app.parse(), min.parse(), max.parse())
+        {
+            let courses = self
+                .smm_course_list(CourseList::ScoreRange(app, min, max), 0, limit)
+                .await?;
+            if !courses.is_empty() {
+                return Ok(courses);
+            }
+        }
+        self.smm_course_list(CourseList::Random, 0, limit).await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn suggested_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode> {
+        let current = extra_data
+            .first()
+            .ok_or(ErrorCode::DataStore_InvalidArgument)?;
+        let id = match current
+            .strip_prefix("0x")
+            .or_else(|| current.strip_prefix("0X"))
+        {
+            Some(hex) => u64::from_str_radix(hex, 16),
+            None => current.parse::<u64>(),
+        };
+        id.map_err(|_| ErrorCode::DataStore_InvalidArgument)?;
+        self.smm_course_list(CourseList::Random, 0, param.result_range.size)
+            .await
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn get_deletion_reason(&self, data_ids: Vec<i64>) -> Result<Vec<u32>, ErrorCode> {
+        Ok(vec![0; data_ids.len()])
+    }
+
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn get_metas_with_course_record(
+        &self,
+        records: Vec<DataStoreGetCourseRecordParam>,
+        meta_param: GetMetaParam,
+    ) -> Result<
+        (
+            Vec<GetMetaInfo>,
+            Vec<DataStoreGetCourseRecordResult>,
+            Vec<QResult>,
+        ),
+        ErrorCode,
+    > {
+        let mut metas = Vec::with_capacity(records.len());
+        let mut course_records = Vec::with_capacity(records.len());
+        let mut statuses = Vec::with_capacity(records.len());
+        for record in records {
+            let mut meta = self
+                .get_object_info_by_data_id(record.dataid, 0)
+                .await
+                .ok()
+                .filter(|meta| {
+                    self.verify_object_permission(meta.owner, &meta.permission)
+                        .is_ok()
+                })
+                .unwrap_or_default();
+            let course_record = if meta.dataid != 0 {
+                self.get_course_record(record).await.unwrap_or_default()
+            } else {
+                DataStoreGetCourseRecordResult::default()
+            };
+            filter_course_meta(&mut meta, meta_param.result_option);
+            metas.push(meta);
+            course_records.push(course_record);
+            statuses.push(QResult::success(ErrorCode::Core_Unknown));
+        }
+        Ok((metas, course_records, statuses))
+    }
+
+    #[cfg(not(any(feature = "splatoon2", feature = "smm")))]
     async fn recommended_course_search_object(
         &self,
         _course_search_param: DataStoreSearchParam,
@@ -1829,7 +2026,7 @@ impl DataStore for DatastoreUser {
                 object.data_id,
                 object.owner,
                 object.size,
-                object.name,
+                object.name AS "name?",
                 object.data_type,
                 object.meta_binary,
                 object.permission,
@@ -1904,7 +2101,7 @@ impl DataStore for DatastoreUser {
                 dataid: row.data_id,
                 owner: row.owner.unwrap_or(0),
                 size: row.size.unwrap_or(0) as u32,
-                name: row.name,
+                name: row.name.unwrap_or_default(),
                 data_type: row.data_type.unwrap_or(0) as u16,
                 meta_binary,
                 permission,
@@ -1939,6 +2136,9 @@ impl DataStore for DatastoreUser {
         &self,
         upload_course_record_param: DataStoreUploadCourseRecordParam,
     ) -> Result<(), ErrorCode> {
+        #[cfg(feature = "smm")]
+        self.check_object_availability(upload_course_record_param.dataid, 0)
+            .await?;
         let now = Utc::now().naive_utc();
 
         sqlx::query!(
@@ -1987,14 +2187,17 @@ impl DataStore for DatastoreUser {
         &self,
         get_course_record_param: DataStoreGetCourseRecordParam,
     ) -> Result<DataStoreGetCourseRecordResult, ErrorCode> {
+        #[cfg(feature = "smm")]
+        self.check_object_availability(get_course_record_param.dataid, 0)
+            .await?;
         let row = sqlx::query!(
             r#"
                 SELECT
-                    first_pid,
-                    best_pid,
-                    best_score,
-                    creation_date,
-                    update_date
+                    first_pid AS "first_pid?",
+                    best_pid AS "best_pid?",
+                    best_score AS "best_score?",
+                    creation_date AS "creation_date?",
+                    update_date AS "update_date?"
                 FROM datastore.course_records WHERE data_id=$1 AND slot=$2
             "#,
             get_course_record_param.dataid,
@@ -2010,11 +2213,17 @@ impl DataStore for DatastoreUser {
         Ok(DataStoreGetCourseRecordResult {
             dataid: get_course_record_param.dataid,
             slot: get_course_record_param.slot,
-            first_pid: row.first_pid as u32,
-            best_pid: row.best_pid as u32,
-            best_score: row.best_score,
-            created_time: DateTime::PRACTICALLY_NEVER,
-            updated_time: DateTime::PRACTICALLY_NEVER,
+            first_pid: row.first_pid.unwrap_or_default() as u32,
+            best_pid: row.best_pid.unwrap_or_default() as u32,
+            best_score: row.best_score.unwrap_or_default(),
+            created_time: row
+                .creation_date
+                .map(DateTime::from_naive)
+                .unwrap_or_default(),
+            updated_time: row
+                .update_date
+                .map(DateTime::from_naive)
+                .unwrap_or_default(),
         })
     }
 
@@ -2076,8 +2285,8 @@ impl DataStore for DatastoreUser {
         &self,
         application_id: u32,
     ) -> Result<bool, ErrorCode> {
-        if application_id == 0 {
-            Ok(true)
+        if application_id == 0 || cfg!(feature = "smm") {
+            Ok(application_id == 0)
         } else {
             Err(ErrorCode::Core_Unknown)
         }
@@ -2167,7 +2376,7 @@ impl DataStore for DatastoreUser {
         Ok(())
     }
 
-    #[cfg(not(feature = "splatoon2"))]
+    #[cfg(not(any(feature = "splatoon2", feature = "smm")))]
     async fn get_custom_ranking(
         &self,
         param: DataStoreGetCustomRankingParam,
@@ -2258,7 +2467,7 @@ impl DataStore for DatastoreUser {
                 object.data_id,
                 object.owner,
                 object.size,
-                object.name,
+                object.name AS "name?",
                 object.data_type,
                 object.meta_binary,
                 object.permission,
@@ -2333,7 +2542,7 @@ impl DataStore for DatastoreUser {
                 dataid: row.data_id,
                 owner: row.owner.unwrap_or(0),
                 size: row.size.unwrap_or(0) as u32,
-                name: row.name,
+                name: row.name.unwrap_or_default(),
                 data_type: row.data_type.unwrap_or(0) as u16,
                 meta_binary,
                 permission,

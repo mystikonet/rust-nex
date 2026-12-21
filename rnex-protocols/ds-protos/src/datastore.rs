@@ -634,6 +634,51 @@ pub trait DataStore {
         course_search_param: DataStoreSearchParam,
         extra_data: Vec<String>,
     ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode>;
+    #[method_id(64)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn latest_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode>;
+    #[method_id(67)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn score_range_cascaded_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode>;
+    #[method_id(68)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn suggested_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode>;
+    #[method_id(81)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn best_score_rate_course_search_object(
+        &self,
+        param: DataStoreSearchParam,
+        extra_data: Vec<String>,
+    ) -> Result<Vec<DataStoreCustomRankingResult>, ErrorCode>;
+    #[method_id(76)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn get_deletion_reason(&self, data_ids: Vec<i64>) -> Result<Vec<u32>, ErrorCode>;
+    #[method_id(78)]
+    #[cfg(all(feature = "smm", not(feature = "splatoon2")))]
+    async fn get_metas_with_course_record(
+        &self,
+        records: Vec<DataStoreGetCourseRecordParam>,
+        meta_param: GetMetaParam,
+    ) -> Result<
+        (
+            Vec<GetMetaInfo>,
+            Vec<DataStoreGetCourseRecordResult>,
+            Vec<QResult>,
+        ),
+        ErrorCode,
+    >;
     #[method_id(87)]
     #[cfg(not(feature = "splatoon2"))]
     async fn report_course(

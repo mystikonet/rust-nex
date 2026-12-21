@@ -16,6 +16,7 @@ rnex-server-api = { path = "../../rnex-server-api" }
 tonic = { version = "0.14.6", features = ["transport"] }
 
 [features]
+smm = ["datastore", "rnex-ds/smm"]
 match-making = ["dep:rnex-mm"]
 datastore = ["dep:rnex-ds", "rnex-ds/datastore"]
 friends = ["dep:rnex-fpd"]
